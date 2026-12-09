@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Changes that need action when upgrading are listed under "Upgrading from" in their release.
 
+## [Unreleased] — fork of the 0.7.x line
+
+### Added
+
+- `session_open` (`TRADINGAGENTS_SESSION_OPEN`): a run made while the trade date's regular session is still open, for US listings. Off by default, and a run without it is unchanged.
+  - The daily tools (`get_stock_data`, `get_indicators`, `get_verified_market_snapshot`) stop at the last completed session, so no indicator is computed over the unfinished daily candle.
+  - The market analyst is offered `get_latest_quote` (the latest price with its time, the session so far, the gap at the open, the move since the last close) and `get_intraday_bars` (hourly bars of recent sessions), from the new `intraday_data` vendor category (Yahoo Finance).
+  - Yahoo news is listed newest first with each article's publication time in New York time.
+  - Every agent is told the day has no close yet; the market and news analysts report what changed since the last close.
+  - A live price is refused to a run that is not marked as in session, or is dated to another day.
+
 ## [0.7.1] — 2026-10-27
 
 Decisions are scored only on final closes and settle across long market holidays, a model's unpadded date no longer reads filings made after the run date, and fixes to portfolios, prices, SEC statements, reports, Azure and Claude settings.

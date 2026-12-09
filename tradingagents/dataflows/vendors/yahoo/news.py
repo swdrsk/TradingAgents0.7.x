@@ -9,6 +9,7 @@ from dateutil.relativedelta import relativedelta
 from tradingagents.dataflows.config import get_config
 from tradingagents.dataflows.date_window import coverage_gap, in_window
 from tradingagents.dataflows.errors import VendorUnavailableError
+from tradingagents.dataflows.session import session_open, stamp
 from tradingagents.dataflows.symbols import normalize_symbol
 from tradingagents.dataflows.vendors.yahoo.common import yf_retry
 
@@ -73,9 +74,19 @@ def _search_news(canonical: str, limit: int) -> tuple[list, bool]:
 
 
 def _format_articles(articles: list[dict]) -> str:
+    """The articles as text. In a run made while the session is open, the newest
+    comes first and each says when it was published: what came after the last
+    close is what the daily prices do not yet reflect."""
+    timed = session_open()
+    if timed:
+        dated = sorted((a for a in articles if a["pub_date"] is not None),
+                       key=lambda a: a["pub_date"].timestamp(), reverse=True)
+        articles = dated + [a for a in articles if a["pub_date"] is None]
     out = ""
     for data in articles:
         out += f"### {data['title']} (source: {data['publisher']})\n"
+        if timed:
+            out += f"Published: {stamp(data['pub_date'])}\n"
         if data["summary"]:
             out += f"{data['summary']}\n"
         if data["link"]:

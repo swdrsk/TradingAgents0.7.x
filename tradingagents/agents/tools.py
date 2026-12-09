@@ -1,7 +1,9 @@
 """The data tools the analysts call.
 
 Each dated tool takes the run's ``trade_date`` from graph state (``InjectedState``)
-and never serves data past it, whatever date the model asks for.
+and never serves data past it, whatever date the model asks for. In a run made
+while that date's session is open, the daily price tools stop at the last
+completed session, and the session tools serve the day so far.
 """
 
 from typing import Annotated, Literal
@@ -12,6 +14,7 @@ from langgraph.prebuilt import InjectedState
 from tradingagents.dataflows.date_window import as_of, as_of_window
 from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from tradingagents.dataflows.router import no_data_available, route_to_vendor, vendor_unavailable
+from tradingagents.dataflows.session import not_this_session, settled_date
 from tradingagents.dataflows.vendors.yahoo.snapshot import build_verified_market_snapshot
 
 
@@ -32,7 +35,7 @@ def get_stock_data(
         str: A formatted dataframe containing the price data for the instrument over the date range.
     """
     try:
-        start_date, end_date = as_of_window(start_date, end_date, trade_date)
+        start_date, end_date = as_of_window(start_date, end_date, settled_date(trade_date))
     except ValueError as e:
         return str(e)
     return route_to_vendor("get_stock_data", symbol, start_date, end_date)
@@ -58,7 +61,7 @@ def get_indicators(
     """
     # LLMs sometimes pass multiple indicators as a comma-separated string;
     # split and process each individually.
-    curr_date = as_of(curr_date, trade_date)
+    curr_date = as_of(curr_date, settled_date(trade_date))
     indicators = [i.strip().lower() for i in indicator.split(",") if i.strip()]
     results = []
     for ind in indicators:
@@ -87,11 +90,57 @@ def get_verified_market_snapshot(
     """
     # An exception out of a tool would end the run.
     try:
-        return build_verified_market_snapshot(symbol, as_of(curr_date, trade_date), look_back_days)
+        return build_verified_market_snapshot(
+            symbol, as_of(curr_date, settled_date(trade_date)), look_back_days)
     except VendorUnavailableError as exc:
         return vendor_unavailable("get_verified_market_snapshot", exc)
     except NoMarketDataError as exc:
         return no_data_available(exc)
+
+
+def _session_price(method: str, symbol: str, trade_date: str, *args) -> str:
+    """A session tool's answer, or why this run cannot be given a live price."""
+    refused = not_this_session(trade_date)
+    if refused:
+        return (
+            f"NOT_AVAILABLE: {method} serves a price from the present, and {refused}. "
+            f"Use the daily tools, and do not estimate a current price."
+        )
+    return route_to_vendor(method, symbol, trade_date, *args)
+
+
+@tool
+def get_latest_quote(
+    symbol: Annotated[str, InjectedState("company_of_interest")],
+    trade_date: Annotated[str, InjectedState("trade_date")] = "",
+) -> str:
+    """
+    The latest price of the instrument under analysis in today's session, which is
+    still open: the price and the time it is from, the session's open, high, low
+    and volume so far, the gap at the open, and the move since the last completed
+    session's close. Takes no arguments. Uses the configured intraday_data vendor.
+    Returns:
+        str: The quote, with the time of every price. It is not a closing price.
+    """
+    return _session_price("get_latest_quote", symbol, trade_date)
+
+
+@tool
+def get_intraday_bars(
+    symbol: Annotated[str, InjectedState("company_of_interest")],
+    days: Annotated[int, "how many recent sessions of hourly bars to return, 1 to 10"] = 5,
+    trade_date: Annotated[str, InjectedState("trade_date")] = "",
+) -> str:
+    """
+    Hourly bars (regular session) of the instrument under analysis for the last few
+    sessions, today's included up to now. Shows how today has traded since the
+    open, against the sessions before it. Uses the configured intraday_data vendor.
+    Args:
+        days (int): Recent sessions to return, 1 to 10 (default 5)
+    Returns:
+        str: A table of hourly bars with their start times; the bar still trading is marked.
+    """
+    return _session_price("get_intraday_bars", symbol, trade_date, days)
 
 
 @tool

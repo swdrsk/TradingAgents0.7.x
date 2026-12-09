@@ -33,6 +33,10 @@ from tradingagents.dataflows.vendors.yahoo.fundamentals import (
     get_income_statement as get_yfinance_income_statement,
     get_insider_transactions as get_yfinance_insider_transactions,
 )
+from tradingagents.dataflows.vendors.yahoo.intraday import (
+    get_intraday_bars_yfinance,
+    get_latest_quote_yfinance,
+)
 from tradingagents.dataflows.vendors.yahoo.market import (
     get_stock_stats_indicators_window,
     get_YFin_data_online,
@@ -82,6 +86,13 @@ TOOLS_CATEGORIES = {
         "description": "Market-implied probabilities for forward-looking events",
         "tools": [
             "get_prediction_markets",
+        ]
+    },
+    "intraday_data": {
+        "description": "Prices from a session in progress (served when session_open)",
+        "tools": [
+            "get_latest_quote",
+            "get_intraday_bars",
         ]
     }
 }
@@ -145,6 +156,13 @@ VENDOR_METHODS = {
     # prediction_markets
     "get_prediction_markets": {
         "polymarket": get_polymarket_prediction_markets,
+    },
+    # intraday_data
+    "get_latest_quote": {
+        "yfinance": get_latest_quote_yfinance,
+    },
+    "get_intraday_bars": {
+        "yfinance": get_intraday_bars_yfinance,
     },
 }
 

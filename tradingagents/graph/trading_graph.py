@@ -12,7 +12,10 @@ from tradingagents.agents.context import build_instrument_context, resolve_instr
 from tradingagents.agents.rating import run_rating
 from tradingagents.dataflows.config import run_config, run_config_context, set_config
 from tradingagents.dataflows.date_window import get_current_date, is_historical
+from tradingagents.dataflows.session import session_context, session_open
 from tradingagents.dataflows.symbols import safe_ticker_component
+from tradingagents.dataflows.vendors.yahoo.common import price_text
+from tradingagents.dataflows.vendors.yahoo.intraday import last_settled_close
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.llm_clients import create_tier_client, tier_provider
 from tradingagents.memory import TradingMemoryLog, settlement
@@ -125,7 +128,21 @@ class TradingAgentsGraph:
         graph regardless of entry point.
         """
         identity = resolve_instrument_identity(ticker)
-        return build_instrument_context(ticker, asset_type, identity, trade_date)
+        context = build_instrument_context(ticker, asset_type, identity, trade_date)
+        return context + self._session_context(ticker, trade_date)
+
+    def _session_context(self, ticker: str, trade_date: str | None) -> str:
+        """What the agents are told when the run is made during the session, else nothing."""
+        with run_config(self.config):
+            if not trade_date or not session_open():
+                return ""
+            try:
+                day, close = last_settled_close(ticker, str(trade_date))
+                last = (day, price_text(close))
+            except Exception as exc:  # noqa: BLE001 — fail open: the note still says the day is unfinished
+                logger.debug("Could not read the last close of %s: %s", ticker, exc)
+                last = None
+            return session_context(str(trade_date), last)
 
     def _memory_as_of(self, trade_date) -> str | None:
         """Point-in-time cutoff for past-context lessons (#1251).

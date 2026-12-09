@@ -2,7 +2,14 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from tradingagents.agents.analysts.turn import take_turn
 from tradingagents.agents.context import get_instrument_context_from_state, get_language_instruction
-from tradingagents.agents.tools import get_indicators, get_stock_data, get_verified_market_snapshot
+from tradingagents.agents.tools import (
+    get_indicators,
+    get_intraday_bars,
+    get_latest_quote,
+    get_stock_data,
+    get_verified_market_snapshot,
+)
+from tradingagents.dataflows.session import session_open
 
 # The tools this analyst is offered; its tool node is built from the same tuple.
 TOOLS = (
@@ -10,12 +17,32 @@ TOOLS = (
     get_indicators,
     get_verified_market_snapshot,
 )
+# Offered as well in a run made while the session is open. The tool node holds
+# them always; the model is only told of them, and bound to them, in such a run.
+SESSION_TOOLS = (
+    get_latest_quote,
+    get_intraday_bars,
+)
+
+IN_SESSION = (
+    " The session of {current_date} is open as you write. Call get_latest_quote and"
+    " get_intraday_bars before your report, and give the report a section headed"
+    " 'Since the last close': the gap at the open, how the session has traded so far,"
+    " the latest price with its time, and where that price stands against the levels"
+    " the daily data gives (moving averages, bands, recent highs and lows, ATR)."
+    " get_stock_data, get_indicators and get_verified_market_snapshot end at the last"
+    " completed session: their latest row is that session's close, not today, and"
+    " the indicators are not recomputed with today's unfinished bar. Do not"
+    " estimate what an indicator would read now."
+)
 
 
 def create_market_analyst(llm):
 
     def market_analyst_node(state):
         current_date = state["trade_date"]
+        in_session = session_open()
+        tools = TOOLS + SESSION_TOOLS if in_session else TOOLS
         instrument_context = get_instrument_context_from_state(state)
 
         system_message = (
@@ -49,6 +76,7 @@ Before writing the final report, call get_verified_market_snapshot for this tick
 
 Write a very detailed and nuanced report of the trends you observe. Provide specific, actionable insights with supporting evidence to help traders make informed decisions."""
             + """ Make sure to append a Markdown table at the end of the report to organize key points in the report, organized and easy to read."""
+            + (IN_SESSION.format(current_date=current_date) if in_session else "")
             + get_language_instruction()
         )
 
@@ -70,11 +98,11 @@ Write a very detailed and nuanced report of the trends you observe. Provide spec
         )
 
         prompt = prompt.partial(system_message=system_message)
-        prompt = prompt.partial(tool_names=", ".join([tool.name for tool in TOOLS]))
+        prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
         prompt = prompt.partial(current_date=current_date)
         prompt = prompt.partial(instrument_context=instrument_context)
 
-        result, report = take_turn(prompt, llm, TOOLS, state["messages"])
+        result, report = take_turn(prompt, llm, tools, state["messages"])
 
         return {
             "messages": [result],
